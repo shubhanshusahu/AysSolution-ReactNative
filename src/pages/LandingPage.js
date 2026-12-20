@@ -1,13 +1,13 @@
 import {
-  ActivityIndicator,
   ScrollView,
+  RefreshControl,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
   Linking,
 } from 'react-native';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Banners from '../components/Banners';
 import { useNavigation } from '@react-navigation/native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -16,6 +16,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import data, { Loandata } from '../data';
 import { useDispatch } from 'react-redux';
 import { GetReq } from '../apiCalls/api';
+import PropertyShimmer from '../components/PropertyShimmer';
+import PropertyTag from '../components/PropertyTag';
 
 const ADVISOR_NUMBER = '9201100195';
 
@@ -24,6 +26,7 @@ export default function LandingPage() {
   const dispatch = useDispatch();
   const [advertisement, setAdvertisement] = useState([]);
   const [loadingAds, setLoadingAds] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   const handleLogin = async () => {
     const userStr = await AsyncStorage.getItem("user")
@@ -82,7 +85,7 @@ export default function LandingPage() {
     );
   };
 
-  const getAds = async () => {
+  const getAds = useCallback(async () => {
     try {
       setLoadingAds(true);
       const ads = await GetReq('/getAds');
@@ -101,11 +104,20 @@ export default function LandingPage() {
     } finally {
       setLoadingAds(false);
     }
+  }, [dispatch]);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await getAds();
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   useEffect(() => {
     getAds();
-  }, []);
+  }, [getAds]);
 
   return (
     <View style={styles.container}>
@@ -114,6 +126,14 @@ export default function LandingPage() {
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor="#fff"
+            colors={['#1f6feb']}
+          />
+        }
         // fadingEdgeLength={10}
       >
         {/* Advisor contact card */}
@@ -142,7 +162,7 @@ export default function LandingPage() {
 
         {/* Dynamic ads */}
         {loadingAds ? (
-          <ActivityIndicator size="large" color="#1f6feb" style={{ marginTop: 30 }} />
+          <PropertyShimmer variant="landing" count={2} />
         ) : (
           advertisement?.map((ad, i) => {
             const adImages = ad.img
@@ -155,7 +175,12 @@ export default function LandingPage() {
               }));
             return (
               <View key={i} style={styles.card}>
-                <Banners data={adImages} />
+                <View style={styles.bannerWrap}>
+                  <Banners data={adImages} />
+                  <View style={styles.tagOverlay} pointerEvents="none">
+                    <PropertyTag tag={ad.tag} />
+                  </View>
+                </View>
                 <Text style={styles.cardTitle}>{ad.name}</Text>
                 <Text style={styles.cardDesc}>
                   {ad.pdesc}  •  Range: {ad.prange}
@@ -351,6 +376,15 @@ const styles = StyleSheet.create({
     marginTop: 14,
     paddingBottom: 14,
     overflow: 'hidden',
+  },
+  bannerWrap: {
+    position: 'relative',
+  },
+  tagOverlay: {
+    position: 'absolute',
+    top: 12,
+    left: 12,
+    zIndex: 2,
   },
   cardTitle: {
     marginLeft: 16,

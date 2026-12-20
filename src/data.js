@@ -1,5 +1,103 @@
 import axios from "axios";
 
+const sensitiveField = /password|passwd|token|secret|authorization|phone|email|address|location|applicantname/i;
+
+const sanitizeForLog = (value, seen = new WeakSet()) => {
+    if (value === null || typeof value !== 'object') {
+        return value;
+    }
+
+    if (typeof FormData !== 'undefined' && value instanceof FormData) {
+        const parts = value._parts;
+        if (!Array.isArray(parts)) {
+            return '[FormData omitted]';
+        }
+        return {
+            type: 'FormData',
+            fields: parts.map(([key, part]) => ({
+                key,
+                value: sensitiveField.test(key)
+                    ? '[REDACTED]'
+                    : part && typeof part === 'object'
+                        ? '[file omitted]'
+                        : part,
+            })),
+        };
+    }
+
+    if (seen.has(value)) {
+        return '[Circular]';
+    }
+    seen.add(value);
+
+    if (Array.isArray(value)) {
+        return value.map(item => sanitizeForLog(item, seen));
+    }
+
+    return Object.fromEntries(
+        Object.entries(value).map(([key, item]) => [
+            key,
+            sensitiveField.test(key) ? '[REDACTED]' : sanitizeForLog(item, seen),
+        ])
+    );
+};
+
+const sanitizeUrl = (url = '') => String(url || '').replace(
+    /([?&])([^=&#]+)=([^&#]*)/g,
+    (match, separator, key) =>
+        sensitiveField.test(key) ? `${separator}${key}=[REDACTED]` : match
+);
+
+if (!axios.defaults.__aysApiLoggingInstalled) {
+    axios.interceptors.request.use(
+        config => {
+            if (typeof __DEV__ !== 'undefined' && __DEV__) {
+                console.log('[API Request]', {
+                    method: (config.method || 'get').toUpperCase(),
+                    url: sanitizeUrl(config.url),
+                    params: sanitizeForLog(config.params),
+                    body: sanitizeForLog(config.data),
+                });
+            }
+            return config;
+        },
+        error => {
+            if (typeof __DEV__ !== 'undefined' && __DEV__) {
+                console.error('[API Request Error]', error.message);
+            }
+            return Promise.reject(error);
+        }
+    );
+
+    axios.interceptors.response.use(
+        response => {
+            if (typeof __DEV__ !== 'undefined' && __DEV__) {
+                console.log('[API Response]', {
+                    method: (response.config.method || 'get').toUpperCase(),
+                    url: sanitizeUrl(response.config.url),
+                    status: response.status,
+                    body: sanitizeForLog(response.data),
+                });
+            }
+            return response;
+        },
+        error => {
+            if (typeof __DEV__ !== 'undefined' && __DEV__) {
+                console.error('[API Response Error]', {
+                    method: error.config?.method?.toUpperCase(),
+                    url: sanitizeUrl(error.config?.url),
+                    status: error.response?.status,
+                    body: sanitizeForLog(error.response?.data),
+                    message: error.message,
+                });
+            }
+            return Promise.reject(error);
+        }
+    );
+
+    axios.defaults.__aysApiLoggingInstalled = true;
+}
+
 export default data = [
     {
         id: 'P1',

@@ -1,67 +1,68 @@
 import React, { useState } from 'react';
-import { View, Image, Alert, ScrollView, TextInput, StyleSheet, Text } from 'react-native';
+import { View, Image, Alert, ScrollView, TextInput, StyleSheet, Text, TouchableOpacity } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
 import axios from 'axios';
 import { lightTheme } from '../../data';
 import Button from '../../components/Elements/Button';
-import { PostReq } from '../../apiCalls/api';
-import { useNavigation } from '@react-navigation/native';
+import PropertyTag, { PROPERTY_TAG_OPTIONS } from '../../components/PropertyTag';
+import { GetReq, PostReq, PutReq } from '../../apiCalls/api';
 import PropertyList from './PropertyList';
 
 const cloudName = 'dngvh3o0g';
 
 const Masternew = () => {
-    const [selectedImages, setSelectedImages] = useState([]);
-    const [uploadedImgsUrls, setuploadedImgsUrls] = useState([]);
-    const [disableSumbmit, setdisableSumbmit] = useState(true);
-    const [showImgUp, setShowImUp] = useState(false);
+    const [imageItems, setImageItems] = useState([]);
+    const [showImgUp, setShowImgUp] = useState(false);
     const [uploading, setUploading] = useState(false);
-    const [propertyData, SetPropertyData] = useState({
+    const [submitting, setSubmitting] = useState(false);
+    const [editingPropertyId, setEditingPropertyId] = useState(null);
+    const [refreshToken, setRefreshToken] = useState(0);
+    const [propertyData, setPropertyData] = useState({
         pName: '',
         pDesc: '',
         pRange: '',
-        imgs: ''
+        tag: '',
     });
 
-    const navigation = useNavigation();
-
     const pickImage = async () => {
-        let result = await launchImageLibrary({
+        const result = await launchImageLibrary({
             mediaType: 'photo',
             selectionLimit: 1,
             quality: 1,
         });
 
-        if (!result.didCancel && !result.errorCode && result.assets && result.assets.length > 0) {
-            const uri = result.assets[0].uri;
-            setSelectedImages(prev => [...prev, uri]);
-            await uploadImages([uri]);
+        if (!result.didCancel && !result.errorCode && result.assets?.length) {
+            await uploadImage(result.assets[0].uri);
         }
     };
 
-    const uploadImages = async (images) => {
+    const uploadImage = async (uri) => {
         const formData = new FormData();
         setUploading(true);
-        setdisableSumbmit(true);
         formData.append('file', {
-            uri: images[0],
+            uri,
             type: 'image/jpeg',
-            name: images[0].split('/').pop(),
+            name: uri.split('/').pop(),
         });
-        formData.append("upload_preset", "aysmaster");
-        formData.append("cloud_name", cloudName);
+        formData.append('upload_preset', 'aysmaster');
+        formData.append('cloud_name', cloudName);
+
         try {
             const response = await axios.post(
                 `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
                 formData,
                 { headers: { 'Content-Type': 'multipart/form-data' } }
             );
-            setuploadedImgsUrls(prev => [...prev, response.data.url.replace('http://', 'https://')]);
+            const uploadedUrl = response.data.url.replace('http://', 'https://');
+            setImageItems(prev => [...prev, {
+                key: `${Date.now()}-${uri}`,
+                uri,
+                uploadedUrl,
+                existing: false,
+            }]);
             Alert.alert('Upload Successful', 'Image successfully uploaded!');
-            setdisableSumbmit(false);
         } catch (error) {
             Alert.alert('Upload Failed', 'Failed to upload image.');
-            setdisableSumbmit(true);
             console.error('Error uploading image:', error);
         } finally {
             setUploading(false);
@@ -69,113 +70,226 @@ const Masternew = () => {
     };
 
     const resetForm = () => {
-        setSelectedImages([]);
-        setuploadedImgsUrls([]);
-        SetPropertyData({ pName: '', pDesc: '', pRange: '', imgs: '' });
-        setdisableSumbmit(true);
-        setShowImUp(false);
+        setImageItems([]);
+        setPropertyData({ pName: '', pDesc: '', pRange: '', tag: '' });
+        setEditingPropertyId(null);
+        setShowImgUp(false);
+    };
+
+    const openAddMode = () => {
+        if (showImgUp && !editingPropertyId) {
+            setShowImgUp(false);
+            return;
+        }
+        resetForm();
+        setShowImgUp(true);
+    };
+
+    const openEditMode = async (property) => {
+        setShowImgUp(true);
+        setEditingPropertyId(property.idmaster);
+        setPropertyData({
+            pName: property.name || property.pName || '',
+            pDesc: property.pdesc || property.pDesc || '',
+            pRange: property.prange || property.pRange || '',
+            tag: property.tag || '',
+        });
+
+        try {
+            const response = await GetReq(`/master/${property.idmaster}`);
+            const latest = response?.data;
+            if (!latest) {
+                throw new Error('Property not found');
+            }
+            setPropertyData({
+                pName: latest.name || latest.pName || '',
+                pDesc: latest.pdesc || latest.pDesc || '',
+                pRange: latest.prange || latest.pRange || '',
+                tag: latest.tag || '',
+            });
+            const existingUrls = (latest.imgs || '').split(',').map(value => value.trim()).filter(Boolean);
+            setImageItems(existingUrls.map((url, index) => ({
+                key: `existing-${index}-${url}`,
+                uri: url,
+                uploadedUrl: url,
+                existing: true,
+            })));
+        } catch (error) {
+            Alert.alert('Could Not Load Property', 'Failed to load the latest property details.');
+            resetForm();
+            console.warn(error);
+        }
+    };
+
+    const removeImage = (key) => {
+        setImageItems(prev => prev.filter(item => item.key !== key));
     };
 
     const handleSubmitProperty = async () => {
+        if (!propertyData.pName.trim() || !propertyData.pDesc.trim() || !propertyData.pRange.trim()) {
+            Alert.alert('Missing Details', 'Name, description, and price range are required.');
+            return;
+        }
+        if (!editingPropertyId && imageItems.length === 0) {
+            Alert.alert('Image Required', 'Add at least one image for a new property.');
+            return;
+        }
+
         try {
-            let data = { ...propertyData, imgs: uploadedImgsUrls.join(",") };
-            await PostReq('/master', data, 'Property Details Submitted!');
+            setSubmitting(true);
+            const data = {
+                ...propertyData,
+                tag: propertyData.tag || null,
+                imgs: imageItems.map(item => item.uploadedUrl).filter(Boolean).join(','),
+            };
+            const response = editingPropertyId
+                ? await PutReq(`/master/${editingPropertyId}`, data)
+                : await PostReq('/master', data);
+
+            if (!response?.data) {
+                throw new Error(editingPropertyId ? 'Property update failed' : 'Property creation failed');
+            }
+            Alert.alert(editingPropertyId ? 'Property Updated' : 'Property Added',
+                'Property details submitted successfully!');
             resetForm();
-        } catch (e) {
-            alert(e.message);
-            console.warn(e);
+            setRefreshToken(prev => prev + 1);
+        } catch (error) {
+            Alert.alert(
+                editingPropertyId ? 'Update Failed' : 'Submission Failed',
+                error.message || 'Could not save property.'
+            );
+            console.warn(error);
+        } finally {
+            setSubmitting(false);
         }
     };
 
     return (
-        <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-            <Text style={styles.heading}>Property Management</Text>
-
-            <Button
-                text={showImgUp ? "Cancel" : "Add New Property"}
-                action={() => setShowImUp(!showImgUp)}
-                color={showImgUp ? lightTheme.close : lightTheme.blue}
-                txtcolor="#fff"
-                mwidth={'100%'}
-            />
-
-            {showImgUp && (
-                <View style={styles.formCard}>
-                    <Text style={styles.formLabel}>Property Details</Text>
-
-                    <TextInput
-                        onChangeText={(e) => SetPropertyData({ ...propertyData, pName: e })}
-                        value={propertyData.pName}
-                        style={styles.input}
-                        placeholder='Property Name'
-                        placeholderTextColor="#999"
-                    />
-                    <TextInput
-                        onChangeText={(e) => SetPropertyData({ ...propertyData, pDesc: e })}
-                        value={propertyData.pDesc}
-                        style={styles.input}
-                        placeholder='Property Description'
-                        placeholderTextColor="#999"
-                        multiline
-                    />
-                    <TextInput
-                        onChangeText={(e) => SetPropertyData({ ...propertyData, pRange: e })}
-                        value={propertyData.pRange}
-                        style={styles.input}
-                        placeholder='Property Price Range'
-                        placeholderTextColor="#999"
-                    />
-
-                    {selectedImages.length > 0 && (
-                        <View style={styles.imagePreviewRow}>
-                            {selectedImages.map((image, index) => (
-                                <Image key={index} source={{ uri: image }} style={styles.previewImg} />
-                            ))}
+        <View style={styles.container}>
+            <ScrollView
+                style={[
+                    styles.formScroll,
+                    showImgUp ? styles.expandedFormScroll : styles.collapsedFormScroll,
+                ]}
+                contentContainerStyle={styles.scrollContent}
+                showsVerticalScrollIndicator={false}
+            >
+                <Text style={styles.heading}>Property Management</Text>
+                <Button
+                    text={showImgUp ? 'Cancel' : 'Add New Property'}
+                    action={openAddMode}
+                    color={showImgUp ? lightTheme.close : lightTheme.blue}
+                    txtcolor="#fff"
+                    mwidth={'100%'}
+                />
+                {showImgUp && (
+                    <View style={styles.formCard}>
+                        <Text style={styles.formLabel}>{editingPropertyId ? 'Edit Property' : 'Property Details'}</Text>
+                        <TextInput
+                            onChangeText={(value) => setPropertyData(prev => ({ ...prev, pName: value }))}
+                            value={propertyData.pName}
+                            style={styles.input}
+                            placeholder="Property Name"
+                            placeholderTextColor="#999"
+                        />
+                        <TextInput
+                            onChangeText={(value) => setPropertyData(prev => ({ ...prev, pDesc: value }))}
+                            value={propertyData.pDesc}
+                            style={[styles.input, styles.descriptionInput]}
+                            placeholder="Property Description"
+                            placeholderTextColor="#999"
+                            multiline
+                        />
+                        <TextInput
+                            onChangeText={(value) => setPropertyData(prev => ({ ...prev, pRange: value }))}
+                            value={propertyData.pRange}
+                            style={styles.input}
+                            placeholder="Property Price Range"
+                            placeholderTextColor="#999"
+                        />
+                        <View style={styles.tagSection}>
+                            <Text style={styles.formLabel}>Property Highlight (optional)</Text>
+                            <Text style={styles.tagHint}>Choose one label to show on this property.</Text>
+                            <View style={styles.tagOptions}>
+                                <TouchableOpacity
+                                    style={[styles.tagOption, !propertyData.tag && styles.selectedTagOption, styles.noneTagOption]}
+                                    onPress={() => setPropertyData(prev => ({ ...prev, tag: '' }))}
+                                    disabled={submitting}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="No property highlight"
+                                    accessibilityState={{ selected: !propertyData.tag }}
+                                >
+                                    <Text style={styles.noneTagText}>None</Text>
+                                </TouchableOpacity>
+                                {PROPERTY_TAG_OPTIONS.map(tag => (
+                                    <TouchableOpacity
+                                        key={tag}
+                                        style={[styles.tagOption, propertyData.tag === tag && styles.selectedTagOption]}
+                                        onPress={() => setPropertyData(prev => ({ ...prev, tag }))}
+                                        disabled={submitting}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Set property highlight to ${tag}`}
+                                        accessibilityState={{ selected: propertyData.tag === tag }}
+                                    >
+                                        <PropertyTag tag={tag} small />
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
                         </View>
-                    )}
-
-                    <Button
-                        text={uploading ? "Uploading..." : "Pick Image"}
-                        action={pickImage}
-                        color={lightTheme.success}
-                        txtcolor="#fff"
-                        mwidth={'100%'}
-                        disabled={uploading}
-                    />
-                    <Button
-                        text="Submit this Property"
-                        action={handleSubmitProperty}
-                        disabled={selectedImages.length === 0 || disableSumbmit}
-                        color={lightTheme.blue}
-                        txtcolor="#fff"
-                        mwidth={'100%'}
-                    />
-                </View>
-            )}
-
-            <PropertyList />
-        </ScrollView>
+                        {imageItems.length > 0 && (
+                            <View style={styles.imagePreviewRow}>
+                                {imageItems.map((item) => (
+                                    <View key={item.key} style={styles.previewWrap}>
+                                        <Image source={{ uri: item.uri }} style={styles.previewImg} />
+                                        <TouchableOpacity
+                                            style={styles.removeImageBtn}
+                                            onPress={() => removeImage(item.key)}
+                                            disabled={uploading || submitting}
+                                        >
+                                            <Text style={styles.removeImageText}>X</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                ))}
+                            </View>
+                        )}
+                        <Button
+                            text={uploading ? 'Uploading...' : 'Pick Image'}
+                            action={pickImage}
+                            color={lightTheme.success}
+                            txtcolor="#fff"
+                            mwidth={'100%'}
+                            disabled={uploading || submitting}
+                        />
+                        <Button
+                            text={submitting ? 'Saving...' : (editingPropertyId ? 'Save Changes' : 'Submit this Property')}
+                            action={handleSubmitProperty}
+                            disabled={uploading || submitting}
+                            color={lightTheme.blue}
+                            txtcolor="#fff"
+                            mwidth={'100%'}
+                        />
+                    </View>
+                )}
+            </ScrollView>
+            <PropertyList
+                style={styles.propertyList}
+                onEdit={openEditMode}
+                refreshToken={refreshToken}
+            />
+        </View>
     );
 };
 
 export default Masternew;
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: '#121212',
-    },
-    scrollContent: {
-        paddingHorizontal: 16,
-        paddingTop: 20,
-        paddingBottom: 30,
-    },
-    heading: {
-        fontSize: 20,
-        fontWeight: 'bold',
-        color: '#fff',
-        marginBottom: 16,
-    },
+    container: { flex: 1, backgroundColor: '#121212' },
+    formScroll: { flexGrow: 0, flexShrink: 0 },
+    collapsedFormScroll: { height: 160 },
+    expandedFormScroll: { height: '55%' },
+    propertyList: { paddingHorizontal: 16 },
+    scrollContent: { paddingHorizontal: 16, paddingTop: 20, paddingBottom: 12 },
+    heading: { fontSize: 20, fontWeight: 'bold', color: '#fff', marginBottom: 16 },
     formCard: {
         marginTop: 16,
         padding: 18,
@@ -185,12 +299,26 @@ const styles = StyleSheet.create({
         borderColor: 'rgba(255,255,255,0.1)',
         gap: 10,
     },
-    formLabel: {
-        color: '#fff',
-        fontWeight: '600',
-        fontSize: 15,
-        marginBottom: 4,
+    formLabel: { color: '#fff', fontWeight: '600', fontSize: 15, marginBottom: 4 },
+    tagSection: { marginTop: 4 },
+    tagHint: { color: '#a6a6a6', fontSize: 12, marginTop: 2 },
+    tagOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
+    tagOption: {
+        padding: 2,
+        borderWidth: 2,
+        borderColor: 'transparent',
+        borderRadius: 20,
     },
+    selectedTagOption: { borderColor: '#fff' },
+    noneTagOption: {
+        minHeight: 34,
+        minWidth: 50,
+        paddingHorizontal: 10,
+        justifyContent: 'center',
+        alignItems: 'center',
+        backgroundColor: 'rgba(255,255,255,0.08)',
+    },
+    noneTagText: { color: '#fff', fontSize: 11, fontWeight: '600' },
     input: {
         borderColor: 'rgba(255,255,255,0.2)',
         borderWidth: 1,
@@ -199,15 +327,25 @@ const styles = StyleSheet.create({
         color: '#fff',
         fontSize: 15,
     },
+    descriptionInput: { minHeight: 70, textAlignVertical: 'top' },
     imagePreviewRow: {
         flexDirection: 'row',
         flexWrap: 'wrap',
         gap: 8,
         marginVertical: 8,
     },
-    previewImg: {
-        width: 90,
-        height: 90,
-        borderRadius: 10,
+    previewWrap: { position: 'relative' },
+    previewImg: { width: 90, height: 90, borderRadius: 10 },
+    removeImageBtn: {
+        position: 'absolute',
+        top: -6,
+        right: -6,
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        backgroundColor: lightTheme.close,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
+    removeImageText: { color: '#fff', fontSize: 11, fontWeight: '700' },
 });

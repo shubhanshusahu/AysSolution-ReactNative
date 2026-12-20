@@ -1,19 +1,30 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { View, Text, Image, StyleSheet, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
-import { GetReq, DeleteReq } from '../../apiCalls/api';
+import DraggableFlatList from 'react-native-draggable-flatlist';
+import FontAwesome5 from 'react-native-vector-icons/FontAwesome5';
+import { GetReq, DeleteReq, PutReq } from '../../apiCalls/api';
 import { lightTheme } from '../../data';
+import PropertyShimmer from '../../components/PropertyShimmer';
+import PropertyTag from '../../components/PropertyTag';
 
-const PropertyList = () => {
+const PropertyList = ({ onEdit, refreshToken = 0, style }) => {
     const [properties, setProperties] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
     const [deletingId, setDeletingId] = useState(null);
+    const [savingOrder, setSavingOrder] = useState(false);
 
     const fetchProperties = useCallback(async () => {
         try {
             setLoading(true);
             const res = await GetReq('/master');
-            setProperties(res?.data || []);
+            if (!Array.isArray(res?.data)) {
+                throw new Error('Property list response was invalid');
+            }
+            setProperties(res.data);
+            setLoadError(false);
         } catch (e) {
+            setLoadError(true);
             console.warn('Error fetching properties:', e);
         } finally {
             setLoading(false);
@@ -22,7 +33,7 @@ const PropertyList = () => {
 
     useEffect(() => {
         fetchProperties();
-    }, [fetchProperties]);
+    }, [fetchProperties, refreshToken]);
 
     const confirmDelete = (id, name) => {
         Alert.alert(
@@ -48,25 +59,73 @@ const PropertyList = () => {
         }
     };
 
-    if (loading) {
-        return <ActivityIndicator size="large" color={lightTheme.blue} style={{ marginTop: 30 }} />;
-    }
-
-    if (properties.length === 0) {
-        return (
-            <View style={styles.emptyState}>
-                <Text style={styles.emptyText}>No properties added yet.</Text>
-            </View>
-        );
-    }
+    const handleDragEnd = async ({ data }) => {
+        const previousOrder = properties;
+        setProperties(data);
+        setSavingOrder(true);
+        try {
+            const response = await PutReq('/master/order', {
+                propertyIds: data.map(property => Number(property.idmaster)),
+            });
+            if (response?.data?.status !== 200) {
+                throw new Error('Could not save the new property order');
+            }
+        } catch (error) {
+            setProperties(previousOrder);
+            Alert.alert('Reorder Failed', 'Could not save the new property order. Please try again.');
+            console.warn(error);
+        } finally {
+            setSavingOrder(false);
+        }
+    };
 
     return (
-        <View style={styles.wrapper}>
-            <Text style={styles.heading}>Added Properties</Text>
-            {properties.map((item) => {
+        <DraggableFlatList
+            containerStyle={styles.container}
+            style={[styles.list, style]}
+            contentContainerStyle={styles.listContent}
+            data={properties}
+            keyExtractor={item => String(item.idmaster)}
+            onDragEnd={handleDragEnd}
+            activationDistance={8}
+            ListHeaderComponent={
+                <View>
+                    <View style={styles.listHeader}>
+                        <Text style={styles.heading}>Added Properties</Text>
+                        <Text style={styles.dragHint}>Hold the grip to reorder properties on the landing page.</Text>
+                    </View>
+                </View>
+            }
+            ListEmptyComponent={
+                <View style={styles.emptyState}>
+                    {loading ? (
+                        <PropertyShimmer variant="admin" count={3} />
+                    ) : loadError ? (
+                        <>
+                            <Text style={styles.emptyText}>Could not load properties.</Text>
+                            <TouchableOpacity style={styles.retryBtn} onPress={fetchProperties}>
+                                <Text style={styles.editBtnText}>Retry</Text>
+                            </TouchableOpacity>
+                        </>
+                    ) : (
+                        <Text style={styles.emptyText}>No properties added yet.</Text>
+                    )}
+                </View>
+            }
+            renderItem={({ item, drag, isActive }) => {
                 const firstImg = item.imgs?.split(',')[0];
                 return (
-                    <View key={item.idmaster} style={styles.card}>
+                    <View style={[styles.card, isActive && styles.activeCard]}>
+                        <TouchableOpacity
+                            style={styles.dragHandle}
+                            onLongPress={drag}
+                            delayLongPress={200}
+                            disabled={savingOrder || deletingId !== null}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Reorder ${item.name || item.pName}`}
+                        >
+                            <FontAwesome5 name="grip-lines" size={18} color="#9a9a9a" />
+                        </TouchableOpacity>
                         {firstImg ? (
                             <Image source={{ uri: firstImg }} style={styles.cardImg} />
                         ) : (
@@ -76,48 +135,72 @@ const PropertyList = () => {
                         )}
                         <View style={styles.cardBody}>
                             <Text style={styles.cardTitle} numberOfLines={1}>{item.name || item.pName}</Text>
+                            <PropertyTag tag={item.tag} small />
                             <Text style={styles.cardDesc} numberOfLines={2}>
                                 {item.pdesc || item.pDesc}
                             </Text>
                             <Text style={styles.cardRange}>Range: {item.prange || item.pRange}</Text>
                         </View>
-                        <TouchableOpacity
-                            style={styles.deleteBtn}
-                            onPress={() => confirmDelete(item.idmaster, item.name || item.pName)}
-                            disabled={deletingId === item.idmaster}
-                        >
-                            {deletingId === item.idmaster ? (
-                                <ActivityIndicator size="small" color="#fff" />
-                            ) : (
-                                <Text style={styles.deleteBtnText}>Delete</Text>
-                            )}
-                        </TouchableOpacity>
+                        <View style={styles.cardActions}>
+                            <TouchableOpacity
+                                style={styles.editBtn}
+                                onPress={() => onEdit?.(item)}
+                                disabled={deletingId === item.idmaster || savingOrder}
+                            >
+                                <Text style={styles.editBtnText}>Edit</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.deleteBtn}
+                                onPress={() => confirmDelete(item.idmaster, item.name || item.pName)}
+                                disabled={deletingId === item.idmaster || savingOrder}
+                            >
+                                {deletingId === item.idmaster ? (
+                                    <ActivityIndicator size="small" color="#fff" />
+                                ) : (
+                                    <Text style={styles.deleteBtnText}>Delete</Text>
+                                )}
+                            </TouchableOpacity>
+                        </View>
                     </View>
                 );
-            })}
-        </View>
+            }}
+        />
     );
 };
 
 export default PropertyList;
 
 const styles = StyleSheet.create({
-    wrapper: {
-        marginTop: 28,
-    },
+    container: { flex: 1, minHeight: 0 },
+    list: { flex: 1, minHeight: 0 },
+    listContent: { flexGrow: 1, paddingBottom: 24 },
+    listHeader: { paddingTop: 12, paddingBottom: 8 },
     heading: {
         fontSize: 18,
         fontWeight: 'bold',
         color: '#fff',
-        marginBottom: 14,
+        marginBottom: 4,
+    },
+    dragHint: {
+        color: '#9a9a9a',
+        fontSize: 12,
+        marginBottom: 8,
     },
     emptyState: {
-        marginTop: 30,
-        alignItems: 'center',
+        paddingTop: 8,
     },
     emptyText: {
         color: '#9a9a9a',
         fontSize: 14,
+        marginTop: 8,
+        textAlign: 'center',
+    },
+    retryBtn: {
+        backgroundColor: lightTheme.blue,
+        borderRadius: 10,
+        paddingHorizontal: 18,
+        paddingVertical: 9,
+        marginTop: 14,
     },
     card: {
         flexDirection: 'row',
@@ -128,6 +211,14 @@ const styles = StyleSheet.create({
         padding: 12,
         marginBottom: 12,
         alignItems: 'center',
+    },
+    activeCard: {
+        backgroundColor: '#292929',
+        borderColor: lightTheme.blue,
+    },
+    dragHandle: {
+        padding: 8,
+        marginRight: 4,
     },
     cardImg: {
         width: 60,
@@ -158,6 +249,24 @@ const styles = StyleSheet.create({
         fontSize: 12,
         fontWeight: '600',
         marginTop: 4,
+    },
+    cardActions: {
+        alignItems: 'flex-end',
+        gap: 6,
+        marginLeft: 8,
+    },
+    editBtn: {
+        backgroundColor: lightTheme.blue,
+        paddingVertical: 8,
+        paddingHorizontal: 12,
+        borderRadius: 10,
+        minWidth: 60,
+        alignItems: 'center',
+    },
+    editBtnText: {
+        color: '#fff',
+        fontWeight: '600',
+        fontSize: 12,
     },
     deleteBtn: {
         backgroundColor: lightTheme.close,

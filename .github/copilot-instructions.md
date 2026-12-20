@@ -1,0 +1,7 @@
+- Read `../../PROJECT_CONTEXT.md` before starting a new task.
+- Inspect relevant source files before modifying anything.
+- Follow existing navigation, Redux, Axios, theme, and component conventions.
+- Reuse existing components, hooks, services, and utilities.
+- Keep backend and mobile API contracts synchronized.
+- Update `../../PROJECT_CONTEXT.md` when architecture, APIs, models, or workflows change.
+- Avoid unnecessary dependencies and unrelated refactoring.
