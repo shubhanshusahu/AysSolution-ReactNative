@@ -10,6 +10,14 @@ export const PROPERTY_TAG_OPTIONS = [
     'Limited Offer',
 ];
 
+export const parsePropertyTags = (value) => {
+    const values = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
+    return [...new Set(values
+        .filter(tag => typeof tag === 'string')
+        .map(tag => tag.trim())
+        .filter(tag => PROPERTY_TAG_OPTIONS.includes(tag)))];
+};
+
 const TAG_STYLES = {
     New: {
         icon: 'new-box',

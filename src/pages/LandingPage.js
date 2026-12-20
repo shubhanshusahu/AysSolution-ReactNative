@@ -17,7 +17,7 @@ import data, { Loandata } from '../data';
 import { useDispatch } from 'react-redux';
 import { GetReq } from '../apiCalls/api';
 import PropertyShimmer from '../components/PropertyShimmer';
-import PropertyTag from '../components/PropertyTag';
+import PropertyTag, { parsePropertyTags } from '../components/PropertyTag';
 
 const ADVISOR_NUMBER = '9201100195';
 
@@ -178,7 +178,9 @@ export default function LandingPage() {
                 <View style={styles.bannerWrap}>
                   <Banners data={adImages} />
                   <View style={styles.tagOverlay} pointerEvents="none">
-                    <PropertyTag tag={ad.tag} />
+                    {parsePropertyTags(ad.tags ?? ad.tag).map(tag => (
+                      <PropertyTag key={tag} tag={tag} />
+                    ))}
                   </View>
                 </View>
                 <Text style={styles.cardTitle}>{ad.name}</Text>
@@ -384,7 +386,11 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 12,
     left: 12,
+    right: 12,
     zIndex: 2,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
   },
   cardTitle: {
     marginLeft: 16,

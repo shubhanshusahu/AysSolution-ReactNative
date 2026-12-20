@@ -4,7 +4,7 @@ import { launchImageLibrary } from 'react-native-image-picker';
 import axios from 'axios';
 import { lightTheme } from '../../data';
 import Button from '../../components/Elements/Button';
-import PropertyTag, { PROPERTY_TAG_OPTIONS } from '../../components/PropertyTag';
+import PropertyTag, { parsePropertyTags, PROPERTY_TAG_OPTIONS } from '../../components/PropertyTag';
 import { GetReq, PostReq, PutReq } from '../../apiCalls/api';
 import PropertyList from './PropertyList';
 
@@ -21,7 +21,7 @@ const Masternew = () => {
         pName: '',
         pDesc: '',
         pRange: '',
-        tag: '',
+        tags: [],
     });
 
     const pickImage = async () => {
@@ -71,7 +71,7 @@ const Masternew = () => {
 
     const resetForm = () => {
         setImageItems([]);
-        setPropertyData({ pName: '', pDesc: '', pRange: '', tag: '' });
+        setPropertyData({ pName: '', pDesc: '', pRange: '', tags: [] });
         setEditingPropertyId(null);
         setShowImgUp(false);
     };
@@ -92,7 +92,7 @@ const Masternew = () => {
             pName: property.name || property.pName || '',
             pDesc: property.pdesc || property.pDesc || '',
             pRange: property.prange || property.pRange || '',
-            tag: property.tag || '',
+            tags: parsePropertyTags(property.tags ?? property.tag),
         });
 
         try {
@@ -105,7 +105,7 @@ const Masternew = () => {
                 pName: latest.name || latest.pName || '',
                 pDesc: latest.pdesc || latest.pDesc || '',
                 pRange: latest.prange || latest.pRange || '',
-                tag: latest.tag || '',
+                tags: parsePropertyTags(latest.tags ?? latest.tag),
             });
             const existingUrls = (latest.imgs || '').split(',').map(value => value.trim()).filter(Boolean);
             setImageItems(existingUrls.map((url, index) => ({
@@ -138,8 +138,10 @@ const Masternew = () => {
         try {
             setSubmitting(true);
             const data = {
-                ...propertyData,
-                tag: propertyData.tag || null,
+                pName: propertyData.pName,
+                pDesc: propertyData.pDesc,
+                pRange: propertyData.pRange,
+                tags: propertyData.tags,
                 imgs: imageItems.map(item => item.uploadedUrl).filter(Boolean).join(','),
             };
             const response = editingPropertyId
@@ -209,27 +211,32 @@ const Masternew = () => {
                         />
                         <View style={styles.tagSection}>
                             <Text style={styles.formLabel}>Property Highlight (optional)</Text>
-                            <Text style={styles.tagHint}>Choose one label to show on this property.</Text>
+                            <Text style={styles.tagHint}>Choose any labels to show on this property.</Text>
                             <View style={styles.tagOptions}>
                                 <TouchableOpacity
-                                    style={[styles.tagOption, !propertyData.tag && styles.selectedTagOption, styles.noneTagOption]}
-                                    onPress={() => setPropertyData(prev => ({ ...prev, tag: '' }))}
+                                    style={[styles.tagOption, propertyData.tags.length === 0 && styles.selectedTagOption, styles.noneTagOption]}
+                                    onPress={() => setPropertyData(prev => ({ ...prev, tags: [] }))}
                                     disabled={submitting}
                                     accessibilityRole="button"
                                     accessibilityLabel="No property highlight"
-                                    accessibilityState={{ selected: !propertyData.tag }}
+                                    accessibilityState={{ selected: propertyData.tags.length === 0 }}
                                 >
                                     <Text style={styles.noneTagText}>None</Text>
                                 </TouchableOpacity>
                                 {PROPERTY_TAG_OPTIONS.map(tag => (
                                     <TouchableOpacity
                                         key={tag}
-                                        style={[styles.tagOption, propertyData.tag === tag && styles.selectedTagOption]}
-                                        onPress={() => setPropertyData(prev => ({ ...prev, tag }))}
+                                        style={[styles.tagOption, propertyData.tags.includes(tag) && styles.selectedTagOption]}
+                                        onPress={() => setPropertyData(prev => ({
+                                            ...prev,
+                                            tags: prev.tags.includes(tag)
+                                                ? prev.tags.filter(selectedTag => selectedTag !== tag)
+                                                : [...prev.tags, tag],
+                                        }))}
                                         disabled={submitting}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={`Set property highlight to ${tag}`}
-                                        accessibilityState={{ selected: propertyData.tag === tag }}
+                                        accessibilityRole="checkbox"
+                                        accessibilityLabel={tag}
+                                        accessibilityState={{ checked: propertyData.tags.includes(tag) }}
                                     >
                                         <PropertyTag tag={tag} small />
                                     </TouchableOpacity>

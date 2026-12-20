@@ -5,7 +5,7 @@ import FontAwesome5 from 'react-native-vector-icons/FontAwesome5';
 import { GetReq, DeleteReq, PutReq } from '../../apiCalls/api';
 import { lightTheme } from '../../data';
 import PropertyShimmer from '../../components/PropertyShimmer';
-import PropertyTag from '../../components/PropertyTag';
+import PropertyTag, { parsePropertyTags } from '../../components/PropertyTag';
 
 const PropertyList = ({ onEdit, refreshToken = 0, style }) => {
     const [properties, setProperties] = useState([]);
@@ -114,6 +114,7 @@ const PropertyList = ({ onEdit, refreshToken = 0, style }) => {
             }
             renderItem={({ item, drag, isActive }) => {
                 const firstImg = item.imgs?.split(',')[0];
+                const itemTags = parsePropertyTags(item.tags ?? item.tag);
                 return (
                     <View style={[styles.card, isActive && styles.activeCard]}>
                         <TouchableOpacity
@@ -135,7 +136,13 @@ const PropertyList = ({ onEdit, refreshToken = 0, style }) => {
                         )}
                         <View style={styles.cardBody}>
                             <Text style={styles.cardTitle} numberOfLines={1}>{item.name || item.pName}</Text>
-                            <PropertyTag tag={item.tag} small />
+                            {itemTags.length > 0 && (
+                                <View style={styles.propertyTags}>
+                                    {itemTags.map(tag => (
+                                        <PropertyTag key={tag} tag={tag} small />
+                                    ))}
+                                </View>
+                            )}
                             <Text style={styles.cardDesc} numberOfLines={2}>
                                 {item.pdesc || item.pDesc}
                             </Text>
@@ -233,6 +240,12 @@ const styles = StyleSheet.create({
     },
     cardBody: {
         flex: 1,
+    },
+    propertyTags: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 4,
+        marginVertical: 4,
     },
     cardTitle: {
         color: '#fff',
